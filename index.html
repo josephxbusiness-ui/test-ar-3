@@ -1,0 +1,843 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>เกมตีตัวตุ่น แม่ ก กา (AR Hand Tracking)</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Kanit:wght@400;600;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- MediaPipe Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --wood-bg: #8B5A2B;
+            --wood-border: #5C3A21;
+            --sky-top: #4facfe;
+            --sky-bottom: #00f2fe;
+            --grass-top: #7bc043;
+            --grass-bottom: #4a8c1f;
+        }
+
+        body {
+            font-family: 'Kanit', sans-serif;
+            margin: 0;
+            overflow: hidden;
+            background: linear-gradient(to bottom, var(--sky-top) 0%, var(--sky-bottom) 50%, var(--grass-top) 50%, var(--grass-bottom) 100%);
+            touch-action: none;
+            user-select: none;
+        }
+
+        .clamp-title { font-size: clamp(2rem, 5vw, 4.5rem); }
+        .clamp-text { font-size: clamp(1.2rem, 3vw, 2rem); }
+        .clamp-btn { font-size: clamp(1.5rem, 4vw, 3rem); }
+
+        .wood-board {
+            background-color: var(--wood-bg);
+            border: 6px solid var(--wood-border);
+            border-radius: 20px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.3), inset 0 5px 10px rgba(255,255,255,0.2);
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            position: relative;
+        }
+        
+        .wood-board::after {
+            content: '';
+            position: absolute;
+            top: 5px; left: 5px; right: 5px; bottom: 5px;
+            border: 2px dashed rgba(255,255,255,0.3);
+            border-radius: 12px;
+            pointer-events: none;
+        }
+
+        .btn-bounce {
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            cursor: pointer;
+        }
+        .btn-bounce:hover { transform: scale(1.1); }
+        .btn-bounce:active { transform: scale(0.95); }
+
+        .screen {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            background: rgba(0,0,0,0.4);
+            backdrop-filter: blur(5px);
+        }
+
+        .hidden { display: none !important; }
+
+        .blink-red { animation: blink 1s infinite alternate; }
+        @keyframes blink {
+            0% { color: white; text-shadow: 0 0 10px red; }
+            100% { color: #ff6b6b; text-shadow: 0 0 20px red, 0 0 30px darkred; }
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* Video element for MediaPipe (Hidden but processing) */
+        #input_video {
+            display: none;
+        }
+
+        /* The main AR Canvas */
+        #output_canvas {
+            position: absolute;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            z-index: 10;
+            /* เอา transform: scaleX(-1) ออก เพื่อไม่ให้ตัวหนังสือกลับด้าน */
+        }
+
+        /* HUD Overlay */
+        #hud {
+            position: absolute;
+            top: 0; left: 0; width: 100%;
+            padding: clamp(10px, 2vw, 20px);
+            display: flex;
+            justify-content: space-between;
+            z-index: 30;
+            pointer-events: none;
+        }
+
+        #hand-warning {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 40;
+            background: rgba(255, 0, 0, 0.8);
+            color: white;
+            padding: 10px 30px;
+            border-radius: 30px;
+            font-weight: bold;
+            font-size: clamp(1rem, 2.5vw, 1.8rem);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.3);
+            animation: pulseWarning 1.5s infinite;
+        }
+
+        @keyframes pulseWarning {
+            0% { transform: translateX(-50%) scale(1); opacity: 0.8; }
+            50% { transform: translateX(-50%) scale(1.05); opacity: 1; }
+            100% { transform: translateX(-50%) scale(1); opacity: 0.8; }
+        }
+
+        /* Decorative Background Elements */
+        .cloud {
+            position: absolute;
+            background: white;
+            border-radius: 50px;
+            opacity: 0.8;
+            filter: blur(2px);
+            z-index: 1;
+        }
+        .sun {
+            position: absolute;
+            top: 5%; right: 10%;
+            width: 100px; height: 100px;
+            background: #FFD700;
+            border-radius: 50%;
+            box-shadow: 0 0 40px #FF8C00;
+            z-index: 1;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Background Decor (Visible mainly on UI screens) -->
+    <div class="sun" id="bg-sun"></div>
+    <div class="cloud" style="width: 150px; height: 50px; top: 10%; left: 10%; box-shadow: 20px 20px 0 10px white;"></div>
+    <div class="cloud" style="width: 200px; height: 60px; top: 25%; right: 25%; box-shadow: 30px -10px 0 15px white;"></div>
+
+    <div id="game-container">
+        <video id="input_video" autoplay playsinline></video>
+        <canvas id="output_canvas"></canvas>
+
+        <!-- HUD (Heads Up Display) -->
+        <div id="hud" class="hidden">
+            <div class="wood-board flex items-center px-6 py-3">
+                <span class="text-4xl mr-3">⏱️</span>
+                <div>
+                    <div class="text-sm text-yellow-300">เวลาเหลือ</div>
+                    <div id="time-display" class="clamp-text font-bold leading-none">60 วินาที</div>
+                </div>
+            </div>
+            <div class="wood-board flex items-center px-6 py-3">
+                <div>
+                    <div class="text-sm text-yellow-300 text-right">คะแนน</div>
+                    <div id="score-display" class="clamp-text font-bold leading-none text-right">0</div>
+                </div>
+                <span class="text-4xl ml-3">🏆</span>
+            </div>
+        </div>
+
+        <!-- Hand Warning -->
+        <div id="hand-warning" class="hidden">⚠️ ยกมือขึ้นให้กล้องเห็นเพื่อเล่นเกม!</div>
+
+        <!-- Start Screen -->
+        <div id="start-screen" class="screen">
+            <div class="wood-board p-8 text-center max-w-4xl w-11/12">
+                <h1 class="clamp-title font-extrabold text-yellow-300 mb-2" style="-webkit-text-stroke: 2px #5C3A21;">เกมตีตัวตุ่น</h1>
+                <h2 class="clamp-title font-bold text-white mb-6 bg-green-600 rounded-full px-6 py-2 inline-block shadow-lg">แม่ ก กา</h2>
+                
+                <div class="bg-white/20 p-6 rounded-2xl mb-8 text-left border-2 border-white/30">
+                    <h3 class="clamp-text font-bold mb-4 text-center text-yellow-200">วิธีเล่น (ใช้มือบังคับค้อนผ่านกล้อง)</h3>
+                    <ul class="space-y-4 clamp-text">
+                        <li class="flex items-center"><span class="bg-green-500 rounded-full w-10 h-10 flex items-center justify-center mr-4 font-bold shrink-0">1</span> ตีคำ <b>"แม่ ก กา"</b> (ไม่มีตัวสะกด) <span class="text-green-300 ml-2 font-bold">+10 คะแนน</span></li>
+                        <li class="flex items-center"><span class="bg-red-500 rounded-full w-10 h-10 flex items-center justify-center mr-4 font-bold shrink-0">2</span> ห้ามตีคำ <b>"ที่มีตัวสะกด"</b> <span class="text-red-300 ml-2 font-bold">-5 คะแนน</span></li>
+                        <li class="flex items-center"><span class="bg-blue-500 rounded-full w-10 h-10 flex items-center justify-center mr-4 font-bold shrink-0">3</span> ทำคะแนนให้มากที่สุดในเวลา <b>60 วินาที!</b></li>
+                    </ul>
+                </div>
+
+                <div id="loading-camera" class="clamp-text text-yellow-300 mb-4 animate-pulse">กำลังเตรียมกล้องและระบบ AI...</div>
+                <button id="start-btn" class="btn-bounce wood-board bg-gradient-to-b from-green-400 to-green-600 px-12 py-4 clamp-btn font-extrabold text-white hidden border-green-800 border-4">
+                    ▶ เริ่มเกมเลย!
+                </button>
+            </div>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="gameover-screen" class="screen hidden">
+            <div class="wood-board p-10 text-center max-w-3xl w-11/12">
+                <h1 class="clamp-title font-extrabold text-red-400 mb-2">หมดเวลา!</h1>
+                <p id="praise-text" class="clamp-text text-yellow-300 mb-6 font-bold"></p>
+                
+                <div class="bg-black/30 rounded-xl p-6 mb-8">
+                    <div class="text-2xl mb-2">คะแนนรวม</div>
+                    <div id="final-score" class="text-7xl font-extrabold text-white" style="-webkit-text-stroke: 2px #000;">0</div>
+                    
+                    <div class="flex justify-center gap-8 mt-6 clamp-text">
+                        <div class="text-green-300">✅ ตีถูก: <span id="stats-correct">0</span></div>
+                        <div class="text-red-300">❌ ตีผิด: <span id="stats-wrong">0</span></div>
+                    </div>
+                </div>
+
+                <button id="restart-btn" class="btn-bounce wood-board bg-gradient-to-b from-blue-400 to-blue-600 px-10 py-3 clamp-btn font-bold border-blue-800 border-4">
+                    🔄 เล่นอีกครั้ง
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Data & Configuration ---
+        const wordsMaeKorKa = ['ปลา', 'หมา', 'ตา', 'ขา', 'ปู', 'งู', 'หู', 'มือ', 'เสือ', 'เรือ', 'ไก่', 'นา', 'ดี', 'สี', 'ผี', 'ชา'];
+        const wordsOthers = ['เดือน', 'นก', 'ปาก', 'กิน', 'ลม', 'ฝน', 'คน', 'บ้าน', 'นอน', 'จาน', 'แมว', 'ช้าง', 'ลิง', 'เป็ด'];
+        
+        const GAME_DURATION = 60;
+        let gameState = 'init'; // init, playing, gameover
+        let score = 0;
+        let timeLeft = GAME_DURATION;
+        let stats = { correct: 0, wrong: 0 };
+        
+        let lastTime = 0;
+        let timerInterval;
+        let spawnTimer = 0;
+        let currentSpawnDelay = 1500; // ms
+
+        // --- DOM Elements ---
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d', { alpha: false }); // Optimize
+        
+        const ui = {
+            start: document.getElementById('start-screen'),
+            play: document.getElementById('hud'),
+            gameover: document.getElementById('gameover-screen'),
+            score: document.getElementById('score-display'),
+            time: document.getElementById('time-display'),
+            finalScore: document.getElementById('final-score'),
+            statsCorrect: document.getElementById('stats-correct'),
+            statsWrong: document.getElementById('stats-wrong'),
+            praise: document.getElementById('praise-text'),
+            warning: document.getElementById('hand-warning'),
+            startBtn: document.getElementById('start-btn'),
+            restartBtn: document.getElementById('restart-btn'),
+            loadingInfo: document.getElementById('loading-camera'),
+            bgSun: document.getElementById('bg-sun')
+        };
+
+        // Resize Canvas to fit screen
+        function resizeCanvas() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+            calculateGrid();
+        }
+        window.addEventListener('resize', resizeCanvas);
+
+        // --- Audio System (Web Audio API Synthesizer) ---
+        let audioCtx;
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playSound(type) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            osc.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            const now = audioCtx.currentTime;
+
+            if (type === 'correct') {
+                // Happy high chime
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(600, now);
+                osc.frequency.exponentialRampToValueAtTime(1200, now + 0.1);
+                gainNode.gain.setValueAtTime(0.5, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+                osc.start(now);
+                osc.stop(now + 0.3);
+            } else if (type === 'wrong') {
+                // Sad low buzz
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(200, now);
+                osc.frequency.exponentialRampToValueAtTime(100, now + 0.2);
+                gainNode.gain.setValueAtTime(0.5, now);
+                gainNode.gain.linearRampToValueAtTime(0.01, now + 0.3);
+                osc.start(now);
+                osc.stop(now + 0.3);
+            } else if (type === 'pop') {
+                // Quick cute pop when mole appears
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(400, now);
+                osc.frequency.exponentialRampToValueAtTime(800, now + 0.05);
+                gainNode.gain.setValueAtTime(0.2, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.1);
+                osc.start(now);
+                osc.stop(now + 0.1);
+            }
+        }
+
+        // --- Game Entities (Moles, Particles, Grid) ---
+        let grid = []; // 9 positions {x, y}
+        function calculateGrid() {
+            const w = canvasElement.width;
+            const h = canvasElement.height;
+            // 3x3 grid in the bottom 60% of the screen (grass area)
+            const startY = h * 0.45;
+            const rowHeight = (h * 0.45) / 3;
+            const colWidth = w / 4;
+            const startX = w / 4;
+
+            grid = [];
+            for (let r = 0; r < 3; r++) {
+                for (let c = 0; c < 3; c++) {
+                    grid.push({
+                        x: startX + (c * colWidth),
+                        y: startY + (r * rowHeight) + (rowHeight/2)
+                    });
+                }
+            }
+        }
+
+        class Mole {
+            constructor(holeIndex) {
+                this.holeIndex = holeIndex;
+                this.pos = grid[holeIndex];
+                
+                // 55% chance for target (Mae Kor Ka)
+                this.isTarget = Math.random() < 0.55;
+                const wordList = this.isTarget ? wordsMaeKorKa : wordsOthers;
+                this.word = wordList[Math.floor(Math.random() * wordList.length)];
+                
+                this.state = 'rising'; // rising, up, hiding, hidden, hit
+                this.yOffset = 100; // starts below hole
+                
+                // Duration varies between 1 to 1.8 seconds (adjusted by time left later)
+                this.duration = 1000 + Math.random() * 800; 
+                this.timer = 0;
+                
+                // Visuals
+                this.color = '#8B4513'; // Brown
+                this.radius = Math.min(canvasElement.width / 12, 60);
+                
+                playSound('pop');
+            }
+
+            update(dt) {
+                const speed = 300; // pixels per sec
+                if (this.state === 'rising') {
+                    this.yOffset -= (speed * (dt / 1000));
+                    if (this.yOffset <= 0) {
+                        this.yOffset = 0;
+                        this.state = 'up';
+                    }
+                } else if (this.state === 'up') {
+                    this.timer += dt;
+                    if (this.timer >= this.duration) {
+                        this.state = 'hiding';
+                    }
+                } else if (this.state === 'hiding') {
+                    this.yOffset += (speed * (dt / 1000));
+                    if (this.yOffset >= 100) {
+                        this.state = 'hidden';
+                    }
+                } else if (this.state === 'hit') {
+                    this.yOffset += (speed * 2 * (dt / 1000)); // Hides faster when hit
+                    if (this.yOffset >= 100) {
+                        this.state = 'hidden';
+                    }
+                }
+            }
+
+            draw(ctx) {
+                if (this.state === 'hidden') return;
+
+                const drawX = this.pos.x;
+                const drawY = this.pos.y + this.yOffset;
+
+                // Save context for clipping (mole coming out of hole)
+                ctx.save();
+                
+                // Draw Hole (Background)
+                ctx.beginPath();
+                ctx.ellipse(this.pos.x, this.pos.y + 10, this.radius * 1.2, this.radius * 0.4, 0, 0, Math.PI * 2);
+                ctx.fillStyle = '#2d1b0d';
+                ctx.fill();
+                
+                // Clip region so mole doesn't show below hole
+                ctx.beginPath();
+                ctx.rect(this.pos.x - this.radius * 1.5, this.pos.y - this.radius * 3, this.radius * 3, this.radius * 3 + 10);
+                ctx.clip();
+
+                // Draw Mole Body
+                ctx.beginPath();
+                ctx.arc(drawX, drawY, this.radius, Math.PI, 0); // Semi-circle
+                ctx.lineTo(drawX + this.radius, drawY + 20);
+                ctx.lineTo(drawX - this.radius, drawY + 20);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+
+                // Draw Mole Face
+                // Snout
+                ctx.beginPath();
+                ctx.ellipse(drawX, drawY - this.radius*0.3, this.radius*0.4, this.radius*0.25, 0, 0, Math.PI*2);
+                ctx.fillStyle = '#e5b887';
+                ctx.fill();
+                // Nose
+                ctx.beginPath();
+                ctx.arc(drawX, drawY - this.radius*0.4, this.radius*0.1, 0, Math.PI*2);
+                ctx.fillStyle = '#ff9999';
+                ctx.fill();
+                // Eyes
+                ctx.fillStyle = 'white';
+                ctx.beginPath(); ctx.arc(drawX - this.radius*0.4, drawY - this.radius*0.6, this.radius*0.15, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(drawX + this.radius*0.4, drawY - this.radius*0.6, this.radius*0.15, 0, Math.PI*2); ctx.fill();
+                // Pupils (Crossed out if hit, normal otherwise)
+                ctx.strokeStyle = 'black';
+                ctx.lineWidth = 3;
+                if (this.state === 'hit') {
+                    const s = this.radius * 0.1;
+                    // Left X
+                    ctx.beginPath(); ctx.moveTo(drawX - this.radius*0.4 - s, drawY - this.radius*0.6 - s); ctx.lineTo(drawX - this.radius*0.4 + s, drawY - this.radius*0.6 + s); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(drawX - this.radius*0.4 + s, drawY - this.radius*0.6 - s); ctx.lineTo(drawX - this.radius*0.4 - s, drawY - this.radius*0.6 + s); ctx.stroke();
+                    // Right X
+                    ctx.beginPath(); ctx.moveTo(drawX + this.radius*0.4 - s, drawY - this.radius*0.6 - s); ctx.lineTo(drawX + this.radius*0.4 + s, drawY - this.radius*0.6 + s); ctx.stroke();
+                    ctx.beginPath(); ctx.moveTo(drawX + this.radius*0.4 + s, drawY - this.radius*0.6 - s); ctx.lineTo(drawX + this.radius*0.4 - s, drawY - this.radius*0.6 + s); ctx.stroke();
+                } else {
+                    ctx.fillStyle = 'black';
+                    ctx.beginPath(); ctx.arc(drawX - this.radius*0.4, drawY - this.radius*0.6, this.radius*0.08, 0, Math.PI*2); ctx.fill();
+                    ctx.beginPath(); ctx.arc(drawX + this.radius*0.4, drawY - this.radius*0.6, this.radius*0.08, 0, Math.PI*2); ctx.fill();
+                }
+
+                // Restore clipping
+                ctx.restore();
+
+                // Draw Hole Front lip
+                ctx.beginPath();
+                ctx.ellipse(this.pos.x, this.pos.y + 10, this.radius * 1.2, this.radius * 0.4, 0, 0, Math.PI);
+                ctx.strokeStyle = '#4a2f1d';
+                ctx.lineWidth = 5;
+                ctx.stroke();
+
+                // Draw Word Sign
+                if (this.state !== 'hit' || this.yOffset < 50) {
+                    const signY = drawY - this.radius - 30;
+                    
+                    // Stick
+                    ctx.fillStyle = '#d2b48c';
+                    ctx.fillRect(drawX - 3, signY, 6, 40);
+
+                    // Sign Board
+                    ctx.font = `bold ${Math.max(16, this.radius * 0.6)}px Kanit`;
+                    const textWidth = ctx.measureText(this.word).width;
+                    const padding = 15;
+                    
+                    let boardColor = '#fff';
+                    let textColor = '#000';
+                    
+                    // If hit, change color to feedback
+                    if (this.state === 'hit') {
+                        boardColor = this.isTarget ? '#4ade80' : '#f87171'; // Green : Red
+                        textColor = '#fff';
+                    }
+
+                    ctx.fillStyle = boardColor;
+                    ctx.beginPath();
+                    ctx.roundRect(drawX - textWidth/2 - padding, signY - 25, textWidth + padding*2, 35, 10);
+                    ctx.fill();
+                    ctx.lineWidth = 2;
+                    ctx.strokeStyle = '#000';
+                    ctx.stroke();
+
+                    // Text
+                    ctx.fillStyle = textColor;
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(this.word, drawX, signY - 7);
+                }
+            }
+        }
+
+        class Particle {
+            constructor(x, y, text, color) {
+                this.x = x;
+                this.y = y;
+                this.text = text;
+                this.color = color;
+                this.life = 1.0;
+                this.vy = -50; // move up
+            }
+            update(dt) {
+                this.y += this.vy * (dt / 1000);
+                this.life -= (dt / 1000); // 1 second lifetime
+            }
+            draw(ctx) {
+                if (this.life <= 0) return;
+                ctx.save();
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.font = 'bold 40px Kanit';
+                ctx.fillStyle = this.color;
+                ctx.strokeStyle = 'white';
+                ctx.lineWidth = 3;
+                ctx.textAlign = 'center';
+                ctx.strokeText(this.text, this.x, this.y);
+                ctx.fillText(this.text, this.x, this.y);
+                ctx.restore();
+            }
+        }
+
+        let moles = new Array(9).fill(null);
+        let particles = [];
+        let activeHands = []; // Stores latest hand positions
+        let handsDetectedTime = Date.now();
+
+        // --- Game Core Logic ---
+        function handleHit(moleIndex, hitX, hitY) {
+            const mole = moles[moleIndex];
+            if (!mole || mole.state !== 'up' && mole.state !== 'rising') return;
+
+            mole.state = 'hit';
+            
+            if (mole.isTarget) {
+                // Correct Hit
+                score += 10;
+                stats.correct++;
+                playSound('correct');
+                particles.push(new Particle(hitX, hitY - 50, '+10', '#4ade80'));
+            } else {
+                // Wrong Hit
+                score = Math.max(0, score - 5);
+                stats.wrong++;
+                playSound('wrong');
+                particles.push(new Particle(hitX, hitY - 50, '-5', '#f87171'));
+            }
+            ui.score.innerText = score;
+        }
+
+        function checkCollisions() {
+            if (gameState !== 'playing') return;
+
+            activeHands.forEach(hand => {
+                // Hand tip is landmark 8 (Index Finger Tip)
+                const tip = hand[8]; 
+                
+                // คำนวณกลับด้านพิกัด X (1 - tip.x) เพื่อให้ตรงกับวิดีโอที่ถูกสลับซ้ายขวา
+                const px = (1 - tip.x) * canvasElement.width;
+                const py = tip.y * canvasElement.height;
+
+                moles.forEach((mole, index) => {
+                    if (mole && (mole.state === 'up' || mole.state === 'rising')) {
+                        // Check distance between finger tip and mole center
+                        const mx = mole.pos.x;
+                        const my = mole.pos.y + mole.yOffset - mole.radius/2;
+                        const dx = px - mx;
+                        const dy = py - my;
+                        const dist = Math.sqrt(dx*dx + dy*dy);
+
+                        // Hit detection radius
+                        if (dist < mole.radius * 1.2) {
+                            handleHit(index, mx, my);
+                        }
+                    }
+                });
+            });
+        }
+
+        function spawnMoles(dt) {
+            spawnTimer -= dt;
+            if (spawnTimer <= 0) {
+                // Find empty holes
+                let emptyIndices = [];
+                for (let i = 0; i < 9; i++) {
+                    if (!moles[i] || moles[i].state === 'hidden') {
+                        emptyIndices.push(i);
+                    }
+                }
+
+                if (emptyIndices.length > 0) {
+                    // Pick random hole
+                    const rHole = emptyIndices[Math.floor(Math.random() * emptyIndices.length)];
+                    moles[rHole] = new Mole(rHole);
+                    
+                    // Decrease duration slightly as time goes down for difficulty
+                    const timeRatio = timeLeft / GAME_DURATION;
+                    moles[rHole].duration = 800 + (timeRatio * 1000); 
+                }
+                
+                // Set next spawn time based on time left (Faster at the end)
+                currentSpawnDelay = 800 + (Math.random() * 800) * (timeLeft / GAME_DURATION);
+                spawnTimer = currentSpawnDelay;
+            }
+        }
+
+        function gameLoop(currentTime) {
+            requestAnimationFrame(gameLoop);
+            if (!lastTime) lastTime = currentTime;
+            const dt = currentTime - lastTime;
+            lastTime = currentTime;
+
+            // 1. Draw Video Feed to Canvas (Mirrored)
+            // วาดเฉพาะวิดีโอให้กลับด้านซ้ายขวา (Mirror) เพื่อให้เหมือนส่องกระจก
+            canvasCtx.save();
+            canvasCtx.scale(-1, 1);
+            if (videoElement.readyState === videoElement.HAVE_ENOUGH_DATA) {
+                // Draw fullscreen while maintaining aspect ratio or covering
+                canvasCtx.drawImage(videoElement, -canvasElement.width, 0, canvasElement.width, canvasElement.height);
+            } else {
+                canvasCtx.fillStyle = '#4facfe'; // Fallback sky color
+                canvasCtx.fillRect(-canvasElement.width, 0, canvasElement.width, canvasElement.height);
+            }
+            canvasCtx.restore();
+
+            if (videoElement.readyState === videoElement.HAVE_ENOUGH_DATA) {
+                // Add an overlay to make UI pop (วาดแบบปกติ ไม่กลับด้าน)
+                canvasCtx.fillStyle = 'rgba(0,0,0,0.2)';
+                canvasCtx.fillRect(0, 0, canvasElement.width, canvasElement.height);
+            }
+
+            if (gameState === 'playing') {
+                spawnMoles(dt);
+                checkCollisions();
+            }
+
+            // 2. Update & Draw Grid Holes (Empty ones)
+            grid.forEach(pos => {
+                canvasCtx.beginPath();
+                canvasCtx.ellipse(pos.x, pos.y + 10, 60 * 1.2, 60 * 0.4, 0, 0, Math.PI * 2);
+                canvasCtx.fillStyle = 'rgba(45, 27, 13, 0.5)'; // Shadowy hole
+                canvasCtx.fill();
+            });
+
+            // 3. Update & Draw Moles
+            moles.forEach((mole, index) => {
+                if (mole) {
+                    if (gameState === 'playing' || gameState === 'gameover') {
+                         mole.update(dt);
+                    }
+                    mole.draw(canvasCtx);
+                    if (mole.state === 'hidden') {
+                        moles[index] = null;
+                    }
+                }
+            });
+
+            // 4. Update & Draw Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update(dt);
+                particles[i].draw(canvasCtx);
+                if (particles[i].life <= 0) particles.splice(i, 1);
+            }
+
+            // 5. Draw AR Hammers at Hand Positions
+            if (Date.now() - handsDetectedTime > 500 && gameState === 'playing') {
+                ui.warning.classList.remove('hidden');
+            } else {
+                ui.warning.classList.add('hidden');
+            }
+
+            activeHands.forEach(hand => {
+                const tip = hand[8]; // Index tip
+                // คำนวณกลับด้านพิกัด X (1 - tip.x) ให้ตรงกับวิดีโอ
+                const px = (1 - tip.x) * canvasElement.width;
+                const py = tip.y * canvasElement.height;
+
+                // Draw simple cartoon hammer
+                canvasCtx.save();
+                canvasCtx.translate(px, py);
+                // Rotate slightly for action feel
+                canvasCtx.rotate(-Math.PI / 6);
+                
+                // Handle
+                canvasCtx.fillStyle = '#8B4513';
+                canvasCtx.fillRect(-10, 0, 20, 80);
+                canvasCtx.strokeStyle = '#5C3A21';
+                canvasCtx.lineWidth = 2;
+                canvasCtx.strokeRect(-10, 0, 20, 80);
+                
+                // Head
+                canvasCtx.fillStyle = '#A9A9A9'; // Gray
+                canvasCtx.beginPath();
+                canvasCtx.roundRect(-40, -30, 80, 40, 10);
+                canvasCtx.fill();
+                canvasCtx.stroke();
+                
+                // Highlight
+                canvasCtx.fillStyle = 'rgba(255,255,255,0.3)';
+                canvasCtx.beginPath();
+                canvasCtx.roundRect(-35, -25, 70, 10, 5);
+                canvasCtx.fill();
+
+                canvasCtx.restore();
+            });
+        }
+
+        // --- Game Flow Controllers ---
+        function startGame() {
+            initAudio(); // Required by browsers
+            gameState = 'playing';
+            score = 0;
+            timeLeft = GAME_DURATION;
+            stats = { correct: 0, wrong: 0 };
+            moles.fill(null);
+            particles = [];
+            
+            ui.start.classList.add('hidden');
+            ui.gameover.classList.add('hidden');
+            ui.play.classList.remove('hidden');
+            ui.bgSun.classList.add('hidden'); // Hide sun in play mode
+            
+            ui.score.innerText = score;
+            ui.time.innerText = `${timeLeft} วินาที`;
+            ui.time.classList.remove('blink-red');
+
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                ui.time.innerText = `${timeLeft} วินาที`;
+                
+                if (timeLeft <= 10) {
+                    ui.time.classList.add('blink-red');
+                }
+                
+                if (timeLeft <= 0) {
+                    endGame();
+                }
+            }, 1000);
+        }
+
+        function endGame() {
+            gameState = 'gameover';
+            clearInterval(timerInterval);
+            
+            ui.play.classList.add('hidden');
+            ui.gameover.classList.remove('hidden');
+            ui.bgSun.classList.remove('hidden');
+
+            ui.finalScore.innerText = score;
+            ui.statsCorrect.innerText = stats.correct;
+            ui.statsWrong.innerText = stats.wrong;
+
+            // Generate praise text
+            if (score > 150) ui.praise.innerText = "🌟 สุดยอดดด! เก่งมากๆ เลย!";
+            else if (score > 80) ui.praise.innerText = "👍 เก่งมาก! พยายามได้ดีมาก!";
+            else if (score > 0) ui.praise.innerText = "💪 ทำได้ดี! ลองฝึกอีกนิดนะ!";
+            else ui.praise.innerText = "✨ ไม่เป็นไรนะ ลองเล่นใหม่อีกครั้ง!";
+        }
+
+        // Event Listeners
+        ui.startBtn.addEventListener('click', startGame);
+        ui.restartBtn.addEventListener('click', startGame);
+
+        // --- MediaPipe Hands Integration ---
+        function onResults(results) {
+            activeHands = [];
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                handsDetectedTime = Date.now();
+                // Support up to 2 hands
+                for (let i = 0; i < Math.min(2, results.multiHandLandmarks.length); i++) {
+                    activeHands.push(results.multiHandLandmarks[i]);
+                }
+            }
+        }
+
+        async function initCamera() {
+            const hands = new Hands({
+                locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                }
+            });
+
+            // Optimize for low-end devices
+            hands.setOptions({
+                maxNumHands: 2,
+                modelComplexity: 0,
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+
+            hands.onResults(onResults);
+
+            const camera = new Camera(videoElement, {
+                onFrame: async () => {
+                    await hands.send({image: videoElement});
+                },
+                width: 640,
+                height: 480
+            });
+
+            try {
+                await camera.start();
+                // Hide loading, show start button
+                ui.loadingInfo.classList.add('hidden');
+                ui.startBtn.classList.remove('hidden');
+            } catch (err) {
+                console.error(err);
+                ui.loadingInfo.innerText = "❌ ไม่สามารถเปิดกล้องได้ กรุณาอนุญาตการเข้าถึงกล้อง";
+                ui.loadingInfo.classList.remove('animate-pulse');
+                ui.loadingInfo.classList.add('text-red-400');
+            }
+        }
+
+        // --- Initialization ---
+        resizeCanvas();
+        initCamera();
+        requestAnimationFrame(gameLoop);
+
+    </script>
+</body>
+</html>
